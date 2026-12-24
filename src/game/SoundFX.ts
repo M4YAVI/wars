@@ -29,7 +29,7 @@ export class SoundFX {
   play(kind: SoundKind) {
     if (!this.enabled || !this.ctx || !this.noise || this.ctx.state !== 'running') return;
     const now = performance.now();
-    const gap = kind === 'clang' || kind === 'shield' ? 55 : 38;
+    const gap = kind === 'clang' || kind === 'shield' ? 55 : kind === 'hoof' ? 95 : 38;
     if (now - (this.last[kind] ?? 0) < gap) return;
     this.last[kind] = now;
     const ctx = this.ctx;
@@ -67,8 +67,9 @@ export class SoundFX {
         burst(0.16, 'bandpass', 650 + Math.random() * 400, 1.2, vol * 0.6);
         break;
       case 'flesh':
-        burst(0.12, 'lowpass', 700, 0.8, vol * 1.3);
-        tone('sine', 150, 55, 0.12, vol);
+        burst(0.14, 'lowpass', 620, 0.9, vol * 1.45);
+        burst(0.07, 'bandpass', 1350, 1.8, vol * 0.7);
+        tone('sine', 165, 48, 0.14, vol * 1.15);
         break;
       case 'clang':
         tone('square', 1250 + Math.random() * 700, 780, 0.12, vol * 0.32);
@@ -92,9 +93,9 @@ export class SoundFX {
         burst(0.25, 'lowpass', 420, 0.8, vol * 2);
         break;
       case 'shot':
-        burst(.08, 'highpass', 2200, .75, vol * 1.6);
-        burst(.48, 'lowpass', 950, .62, vol * 3.6);
-        tone('triangle', 160, 27, .34, vol * 2);
+        burst(.07, 'highpass', 2200, .75, vol * 1.5);
+        burst(.34, 'lowpass', 1100, .62, vol * 3.1);
+        tone('triangle', 175, 32, .26, vol * 1.8);
         break;
       case 'spring':
         burst(.09, 'bandpass', 1680, .95, vol * 1.7);
@@ -104,10 +105,56 @@ export class SoundFX {
         burst(.105, 'bandpass', 304, .51, vol * .32);
         tone('sine', 102, 49, .096, vol * .28);
         break;
+      case 'hoof':
+        burst(.09, 'bandpass', 520 + Math.random() * 180, 1.4, vol * .65);
+        tone('triangle', 145, 58, .09, vol * .55);
+        break;
       case 'horn':
         tone('triangle', 165, 166, .82, vol * 1.2);
         tone('triangle', 247, 249, .68, vol * .82);
         tone('sawtooth', 328, 330, .84, vol * .17);
+        break;
+      case 'magic':
+        tone('sine', 520, 1280, .24, vol * .85);
+        tone('triangle', 840, 320, .32, vol * .65);
+        burst(.22, 'bandpass', 1800, 2.2, vol * .95);
+        break;
+      case 'plasma':
+        tone('sawtooth', 1400, 260, .18, vol * .7);
+        tone('sine', 2100, 420, .15, vol * .55);
+        break;
+      case 'cannon':
+        burst(.58, 'lowpass', 380, .5, vol * 4.5);
+        burst(.14, 'bandpass', 1200, .8, vol * 2.4);
+        tone('sine', 95, 22, .52, vol * 3.0);
+        break;
+      case 'explosion':
+        burst(.52, 'lowpass', 480, .6, vol * 3.8);
+        tone('sine', 110, 24, .45, vol * 2.6);
+        break;
+      case 'roar':
+        tone('sawtooth', 145, 72, .45, vol * .9);
+        burst(.35, 'bandpass', 420, 1.1, vol * 1.5);
+        break;
+      case 'dash':
+        burst(.16, 'bandpass', 1550, 1.3, vol * 1.05);
+        tone('sine', 420, 180, .14, vol * .55);
+        break;
+      case 'perfectDodge':
+        tone('sine', 880, 1760, .22, vol * 1.15);
+        tone('triangle', 1320, 2640, .28, vol * .75);
+        tone('sine', 160, 55, .32, vol * 1.2);
+        break;
+      case 'ult':
+        tone('sawtooth', 220, 440, .38, vol * .85);
+        tone('triangle', 660, 1320, .45, vol * .95);
+        burst(.35, 'bandpass', 950, .85, vol * 1.8);
+        break;
+      case 'headshot':
+        burst(.11, 'bandpass', 2100, 1.4, vol * 1.9);
+        tone('sine', 195, 58, .12, vol * 1.45);
+        tone('triangle', 1580, 2120, .16, vol * .92);
+        tone('sine', 2640, 2320, .24, vol * .55);
         break;
     }
   }

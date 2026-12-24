@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Camera, Castle, Check, ChevronDown, ChevronUp, CircleHelp, Crosshair, Eye, EyeOff, Flag as FlagIcon,
-  Focus, Maximize, Minimize, Mouse, MousePointer2, Pause, PersonStanding, Play, RotateCcw, Scan,
-  Settings, Shuffle, SlidersHorizontal, Swords, Trophy, UsersRound, Volume2, VolumeX, X,
+  Flame, Focus, Gamepad2, Hand, Landmark, Maximize, Minimize, Mouse, MousePointer2, Paintbrush, Pause, PersonStanding, Play,
+  RotateCcw, Scan, Settings, Shuffle, SlidersHorizontal, Sparkles, Swords, Trophy,
+  UsersRound, Volume2, VolumeX, Wind, X, Zap,
 } from 'lucide-react';
 import { Game, type Mode, type Stats, type Tool, type View } from './game/Game';
-import { army, compTotal, type Gear, MAX_ARMY, PRESETS, type Projectile, SHOTS, type Team, UNIT_SPECS, UNIT_TYPES, type UnitType, WEAPONS, ZONE_NAMES } from './game/units';
+import {
+  ARENAS, compTotal, isMountZone, MOUNT_ZONE_NAMES, PRESETS, SHOTS, UNIT_SPECS, UNIT_TYPES, WEAPONS, ZONE_NAMES,
+  type ArenaId, type Gear, type Projectile, type Team, type UnitType,
+} from './game/units';
 import type { Clip } from './game/motion';
 import { Brand, Flag, Helm, Portrait } from './components/Artwork';
 import { ImpactTools, Meter, Roster, UnitPanel, WarriorDetails } from './components/Panels';
@@ -22,14 +26,20 @@ const views = [
 ] as const;
 const blueRed: Team[] = ['blue', 'red'];
 const times = [.25, .5, 1, 2];
-const bloodLevels = [{ label: 'Off', value: 0 }, { label: 'Low', value: .4 }, { label: 'Normal', value: 1 }, { label: 'High', value: 1.81 }];
+const bloodLevels = [
+  { label: 'Off', value: 0 },
+  { label: 'Low', value: .4 },
+  { label: 'Normal', value: 1 },
+  { label: 'High', value: 1.8 },
+  { label: 'Extreme', value: 2.6 },
+];
 const randomPick = (avoid: UnitType) => {
   const list = UNIT_TYPES.filter(t => t !== avoid);
   return list[Math.floor(Math.random() * list.length)];
 };
 const time = (n: number) => [Math.floor(n / 60), Math.floor(n % 60)].map(x => x.toString().padStart(2, '0')).join(':');
 type Dialog = 'settings' | 'details' | 'help' | null;
-type Popover = 'camera' | 'preset' | 'tools' | null;
+type Popover = 'camera' | 'preset' | 'tools' | 'arena' | null;
 
 function IconButton({ label, children, click, active = false, extra = '' }: {
   label: string; children: ReactNode; click: () => void; active?: boolean; extra?: string;
@@ -71,9 +81,9 @@ function CombatHud({ stats, duel }: { stats: Stats; duel: Record<Team, UnitType>
         </div>
       </div>)}
     </div>
-    <div className="event-feed" aria-live="polite">
+    {!stats.winner && <div className="event-feed" aria-live="polite">
       {stats.events.slice(-3).map(e => <div key={e.id} className={e.team}><FlagIcon size={15} fill="currentColor" />{e.text}</div>)}
-    </div>
+    </div>}
   </>;
 }
 
@@ -97,7 +107,7 @@ export default function App() {
   const [shake, setShake] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [blood, setBlood] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
-  const [duel, setDuel] = useState({ blue: 'samurai' as UnitType, red: 'knight' as UnitType });
+  const [duel, setDuel] = useState({ blue: 'wizard' as UnitType, red: 'minotaur' as UnitType });
   const [formations, setFormations] = useState({ blue: PRESETS[0].blue, red: PRESETS[0].red });
   const [preset, setPreset] = useState(0);
   const [tray, setTray] = useState<'roster' | 'moves' | 'impact'>('roster');
@@ -107,8 +117,15 @@ export default function App() {
   const mode = stats?.mode ?? 'showcase';
   const running = stats?.running ?? false;
   const winner = stats?.winner;
+  const controlled = stats?.controlled ?? null;
+  const arenaId: ArenaId = stats?.arena ?? 'meadow';
+  const currentArena = ARENAS.find(a => a.id === arenaId) ?? ARENAS[0];
   const setup = mode !== 'showcase' && !running;
-  const empty = !compTotal(formations.blue) || !compTotal(formations.red);
+  const liveComp = stats?.comp ?? formations;
+  const activeBrush = stats?.brush ?? { team: 'blue' as Team, type: 'knight' as UnitType };
+  const placementTool = stats?.placementTool ?? 'place';
+  const painting = mode === 'battle' && !running && !controlled && placementTool === 'place';
+  const empty = !compTotal(liveComp.blue) || !compTotal(liveComp.red);
 
   useEffect(() => {
     let job = 0;
@@ -121,8 +138,8 @@ export default function App() {
         g.onChange = sync;
         sync();
         job = window.setInterval(() => {
-          if (!document.hidden && (g.running || (g.hero && (g.hero.hp !== g.hero.spec.hp || g.hero.manual === 'attack' || g.hero.stamina < 100 || g.hero.lastHit)))) sync();
-        }, 112);
+          if (!document.hidden && (g.running || g.controlled || (g.hero && (g.hero.hp !== g.hero.spec.hp || g.hero.mountHP !== g.hero.mountMaxHP || g.hero.rampaging || g.hero.manual === 'attack' || g.hero.stamina < 100 || g.hero.lastHit)))) sync();
+        }, 40);
       } catch (e) {
         console.error(e);
         setGlError(true);
@@ -212,11 +229,12 @@ export default function App() {
     run(g => g.battle(next.blue, next.red));
     setPop(null);
   };
-  const edit = (color: Team, t: UnitType, n: number) => {
-    const comp = formations[color];
-    if (comp[t] + n < 0 || compTotal(comp) + n > MAX_ARMY) return;
-    deploy({ ...formations, [color]: { ...comp, [t]: comp[t] + n } });
-  };
+  const bindMoveKey = (key: 'w' | 'a' | 's' | 'd') => ({
+    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); gameRef.current?.setVirtualKey(key, true); setStats(gameRef.current?.stats() ?? null); },
+    onPointerUp: () => { gameRef.current?.setVirtualKey(key, false); setStats(gameRef.current?.stats() ?? null); },
+    onPointerLeave: () => { gameRef.current?.setVirtualKey(key, false); setStats(gameRef.current?.stats() ?? null); },
+    onPointerCancel: () => { gameRef.current?.setVirtualKey(key, false); setStats(gameRef.current?.stats() ?? null); },
+  });
   const changeTool = (id: Tool) => {
     run(g => { g.tool = id; });
     setTool(id);
@@ -239,6 +257,19 @@ export default function App() {
     setSpeed(n);
     run(g => { g.speed = n; });
   };
+  const changeArena = (id: ArenaId) => {
+    setPop(null);
+    run(g => g.setArena(id));
+    const found = ARENAS.find(a => a.id === id);
+    if (found) inform(`Arena: ${found.name}`);
+  };
+  const toggleControl = () => {
+    setPop(null);
+    run(g => {
+      if (g.controlled) g.releaseControl();
+      else g.controlUnit();
+    });
+  };
   const camera = (v: View) => { setPop(null); run(g => g.setView(v)); };
   const openDialog = (id: Dialog) => { setPop(null); setDialog(id); };
   useEffect(() => { gameRef.current?.suspend(!!dialog); }, [dialog]);
@@ -246,6 +277,9 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (!dialog && e.code === 'KeyH') { focusMode(); return; }
+      // Let Game.ts own other keyboard controls while actively controlling a soldier
+      if (gameRef.current?.controlled) return;
       if (e.key === 'Escape') {
         if (dialog) openDialog(null);
         else if (pop) setPop(null);
@@ -254,10 +288,10 @@ export default function App() {
         else if (running) pause();
       } else if (!dialog) {
         if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible'))) { e.preventDefault(); pause(); }
-        if (e.code === 'KeyH') focusMode();
         if (e.code === 'KeyR') reset();
         if (e.code === 'KeyC') camera('overview');
         if (e.code === 'KeyM') mute();
+        if (e.code === 'KeyP') toggleControl();
       }
     };
     const outside = (e: PointerEvent) => {
@@ -278,8 +312,18 @@ export default function App() {
     {views.map(v => <button key={v.id} className="menu-item" onClick={() => camera(v.id)}>{v.icon}{v.label}{stats?.view === v.id && <Check />}</button>)}
     <button className="menu-item" onClick={() => { setPop(null); run(g => g.resetCamera()); }}><RotateCcw />Reset camera</button>
   </>;
+  const arenaPopover = <div className="panel popover arena-menu">
+    <h3 className="panel-heading">Battlegrounds & Forts</h3>
+    {ARENAS.map(a => <button key={a.id} className="menu-item arena-item" onClick={() => changeArena(a.id)}>
+      <div className="arena-copy">
+        <strong>{a.name}</strong>
+        <small>{a.subtitle}</small>
+      </div>
+      {arenaId === a.id && <Check />}
+    </button>)}
+  </div>;
 
-  return <main className={`game ${mode} ${hidden ? 'no-hud' : ''} ${running ? 'running' : ''} ${setup ? 'setup' : ''} ${stats ? 'ready' : ''}`} data-tray={tray} data-team={trayTeam}>
+  return <main className={`game ${mode} ${hidden ? 'no-hud' : ''} ${running ? 'running' : ''} ${setup ? 'setup' : ''} ${painting ? 'painting' : ''} ${controlled ? 'controlling' : ''} ${stats ? 'ready' : ''}`} data-tray={tray} data-team={trayTeam}>
     <div ref={container} className="stage absolute inset-0" />
     <div className="vignette pointer-events-none absolute inset-0" />
     {glError && <div className="error-screen"><Brand /><h2>3D graphics unavailable</h2><p>Enable WebGL and hardware acceleration, then reload the game.</p><button className="raised gold" onClick={() => location.reload()}>Try again</button></div>}
@@ -291,22 +335,23 @@ export default function App() {
             onClick={() => { if (mode !== tab.id) switchMode(tab.id); }}>{tab.icon}{tab.label}</button>)}
         </nav>
         <div className="utility flex items-center">
+          <IconButton click={focusMode} label="Hide UI (H)"><EyeOff /></IconButton>
           <IconButton click={mute} label={sound ? 'Mute sound' : 'Enable sound'}>{sound ? <Volume2 /> : <VolumeX />}</IconButton>
           <IconButton label="Settings" click={() => openDialog('settings')}><Settings /></IconButton>
           <IconButton label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} click={full}>{fullscreen ? <Minimize /> : <Maximize />}</IconButton>
         </div>
       </header>
 
-      {mode === 'showcase' && <div className="side-panels" key="showcase">
+      {mode === 'showcase' && !controlled && <div className="side-panels" key="showcase">
         <Roster mode={mode} team={team} selected={hero} onSelect={t => choose(t)} onTeam={t => choose(hero, t)} />
         <UnitPanel stats={stats?.hero ?? null} unit={hero} clip={clip} tool={tool} mapping={mapping} setMap={setMapping} melee={melee} shot={shot} changeWeapon={changeWeapon}
           play={id => { setClip(id); run(g => g.playClip(id)); }} hit={z => run(g => g.target(z))}
-          selectTool={changeTool} volley={() => run(g => g.arrowVolley())} inspect={() => openDialog('details')} reset={() => reset()} />
+          selectTool={changeTool} volley={() => run(g => g.arrowVolley())} inspect={() => openDialog('details')} reset={() => reset()} control={toggleControl} />
         <div className="phone-tabs">
           <button onClick={() => setTray('roster')} className={tray === 'roster' ? 'gold' : ''}><UsersRound />Warriors</button>
           <button onClick={() => { setTray('moves'); setMapping(false); }} className={tray === 'moves' ? 'gold' : ''}><PersonStanding />Actions</button>
           <button onClick={() => setTray('impact')} className={tray === 'impact' ? 'gold' : ''}><Crosshair />Impact</button>
-          <button className="phone-reset" aria-label="Reset warrior" onClick={() => reset()}><RotateCcw /></button>
+          <button className="phone-reset" aria-label="Control warrior" onClick={toggleControl}><Gamepad2 /></button>
         </div>
       </div>}
 
@@ -314,16 +359,48 @@ export default function App() {
         {mode === 'duel' && <span aria-hidden="true" className="versus">VS</span>}
         {blueRed.map(t => mode === 'duel' ? <Roster key={t} mode={mode} team={t} selected={duel[t]} onSelect={type => pickDuel({ ...duel, [t]: type })}
           shuffle={() => pickDuel({ ...duel, [t]: randomPick(duel[t]) })} /> :
-          <Roster key={t} mode={mode} team={t} selected={hero} army={formations[t]} onSelect={type => edit(t, type, 1)} onRemove={type => edit(t, type, -1)}
-            onClear={() => deploy({ ...formations, [t]: army() })} />)}
+          <Roster
+            key={t}
+            mode={mode}
+            team={t}
+            selected={activeBrush.type}
+            army={liveComp[t]}
+            brush={activeBrush}
+            onSelect={type => { setPreset(-1); run(g => g.setBrush(t, type)); }}
+            onAdd={type => { setPreset(-1); run(g => g.quickAddUnit(t, type)); }}
+            onRemove={type => { setPreset(-1); run(g => g.removeOneUnit(t, type)); }}
+            onClear={() => { setPreset(-1); run(g => g.clearTeam(t)); }}
+          />)}
         <div className="phone-tabs team-tabs">
-          {blueRed.map(t => <button key={t} className={trayTeam === t ? 'gold' : ''} onClick={() => setTrayTeam(t)}><Flag team={t} />{t}{mode === 'battle' ? ` (${compTotal(formations[t])})` : `: ${UNIT_SPECS[duel[t]].name}`}</button>)}
+          {blueRed.map(t => <button key={t} className={trayTeam === t ? 'gold' : ''} onClick={() => setTrayTeam(t)}><Flag team={t} />{t}{mode === 'battle' ? ` (${compTotal(liveComp[t])})` : `: ${UNIT_SPECS[duel[t]].name}`}</button>)}
         </div>
       </div>}
 
       {setup && <div className="launch-area">
-        {mode === 'battle' && <p className="stage-hint">{empty ? 'Add a warrior to both armies' : 'Select a warrior to add it'}</p>}
+        {mode === 'battle' && <div className="stage-hint battle-brush-hint">
+          {empty ? <span>Select a warrior, then click &amp; drag on the battlefield to place both armies</span> : placementTool === 'place' ? <>
+            <span className={`brush-pill ${activeBrush.team}`}><Paintbrush size={13} />{activeBrush.team === 'blue' ? 'Blue' : 'Red'} {UNIT_SPECS[activeBrush.type].name}</span>
+            <span>Click &amp; drag to arrange troops</span><b /><span>Right-click erase</span><b /><span>Right-drag rotate</span>
+          </> : <>
+            <span>Camera rotate mode — Drag to orbit</span><b /><span>Click Paint to place troops</span>
+          </>}
+        </div>}
         <div className="launch-buttons">
+          <div className="popover-anchor">
+            {pop === 'arena' && arenaPopover}
+            <button className="shell preset-button" aria-expanded={pop === 'arena'} onClick={() => setPop(pop === 'arena' ? null : 'arena')} title="Switch battleground or fort">
+              <Landmark size={18} /><span>{currentArena.name}</span><ChevronUp size={16} />
+            </button>
+          </div>
+          {mode === 'battle' && (
+            <button
+              className={`shell preset-button paint-toggle ${placementTool === 'place' ? 'gold' : ''}`}
+              onClick={() => run(g => g.setPlacementTool(placementTool === 'place' ? 'orbit' : 'place'))}
+              title={placementTool === 'place' ? 'Painting troops (left-drag places). Click to switch to Orbit camera.' : 'Orbit camera mode. Click to paint troops on the battlefield.'}
+            >
+              {placementTool === 'place' ? <><Paintbrush size={18} /><span>Paint</span></> : <><Hand size={18} /><span>Rotate</span></>}
+            </button>
+          )}
           {mode === 'battle' ? <div className="popover-anchor">
             {pop === 'preset' && <div className="panel popover presets">
               <h3 className="panel-heading">Battle presets</h3>
@@ -332,17 +409,183 @@ export default function App() {
               </button>)}
             </div>}
             <button className="shell preset-button" aria-expanded={pop === 'preset'} onClick={() => setPop(pop === 'preset' ? null : 'preset')}>
-              <SlidersHorizontal /><span>{PRESETS[preset]?.name ?? 'Custom armies'}</span><ChevronUp />
+              <SlidersHorizontal size={18} /><span>{PRESETS[preset]?.name ?? 'Custom armies'}</span><ChevronUp size={16} />
             </button>
           </div> : <IconButton label="Random matchup" click={() => pickDuel({ blue: randomPick(duel.blue), red: randomPick(duel.red) })}><Shuffle /></IconButton>}
           <button className="launch gold" disabled={mode === 'battle' && empty} onClick={() => { setPop(null); run(g => g.start()); }}><Swords />Start {mode === 'duel' ? 'duel' : 'battle'}</button>
+          <button className="shell preset-button play-launch" disabled={mode === 'battle' && empty} onClick={toggleControl} title="Start and directly control a warrior">
+            <Gamepad2 size={20} /><span>Play</span>
+          </button>
         </div>
       </div>}
+
       {running && stats && <CombatHud stats={stats} duel={duel} />}
 
-      {!setup && <div className="bottom-area">
+      {stats && stats.popups.length > 0 && (
+        <div className="combat-popups" aria-hidden="true">
+          {stats.popups.map(p => (
+            <span
+              key={p.id}
+              className={`dmg-pop kind-${p.kind}`}
+              style={{
+                left: `${p.x}%`,
+                top: `${p.y}%`,
+                opacity: p.progress > .65 ? Math.max(0, 1 - (p.progress - .65) / .35) : 1,
+              }}
+            >
+              {p.text}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {controlled && !winner && <>
+        <div
+          className={`wuwa-crosshair ${controlled.feedback ? `fb-${controlled.feedback}` : ''} ${controlled.aimZone ? `aim-${controlled.aimZone}` : ''} ${controlled.zoomAim ? 'zoomed' : ''} ${controlled.lockedTargetName ? 'locked' : ''}`}
+          aria-hidden="true"
+        >
+          <i className="ch-tick t-top" />
+          <i className="ch-tick t-right" />
+          <i className="ch-tick t-bottom" />
+          <i className="ch-tick t-left" />
+          <i className="ch-dot" />
+          <i className="ch-ring" />
+          {(controlled.feedback === 'hit' || controlled.feedback === 'headshot') && <i className="ch-hit" />}
+          {controlled.aimZone === 'head' && <span className="ch-tag">HEAD</span>}
+        </div>
+        {controlled.feedback && controlled.feedback !== 'hit' && (
+          <div key={controlled.feedback} className={`wuwa-callout fb-${controlled.feedback}`} aria-live="polite">
+            {controlled.feedback === 'headshot' ? 'HEADSHOT!' : controlled.feedback === 'dodge' ? 'PERFECT DODGE!' : controlled.feedback === 'parry' ? 'PARRY!' : controlled.feedback === 'rampage' ? 'BEAST RAMPAGING!' : 'RESONANCE BURST!'}
+          </div>
+        )}
+        {controlled.squad.length > 1 && (
+          <div className="wuwa-squad" aria-label="Squad swap">
+            {controlled.squad.map(member => (
+              <button
+                key={member.id}
+                type="button"
+                className={`squad-slot ${member.active ? 'active' : ''}`}
+                onClick={() => run(g => g.selectSquadSlot(member.slot - 1))}
+                title={`Switch to ${member.name} (${member.slot})`}
+              >
+                <span className="slot-key">{member.slot}</span>
+                <div className="slot-pic"><Portrait type={member.type} team={controlled.team} /></div>
+                <div className="slot-info">
+                  <strong>{member.name}</strong>
+                  <i className="slot-hp"><i style={{ width: `${Math.round(member.hpPct * 100)}%` }} /></i>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="control-area">
+          <div className="stage-hint control-hints">
+            <span>{controlled.pointerLocked ? 'Manual Aim Active' : 'Move Mouse to Aim · Click for 360°'}</span>
+            <b /><span>F Zoom</span>
+            <b /><span>WASD Move</span>
+            <b /><span>LMB Attack</span>
+            <b /><span>RMB / Shift Dodge</span>
+            <b /><span>E Skill</span>
+            <b /><span>R Burst</span>
+            <b /><span>H Hide UI</span>
+            <b /><span>Esc Exit</span>
+          </div>
+          <div className="panel control-hud">
+            <div className="control-unit">
+              <div className="fighter-pic"><Portrait type={controlled.type} team={controlled.team} /></div>
+              <div className="control-meta">
+                <div className="flex items-center gap-2">
+                  <strong>{controlled.name}</strong>
+                  <span className={`team-tag ${controlled.team}`}>{controlled.team}</span>
+                </div>
+                <small>{controlled.lockedTargetName ? `Locked: ${controlled.lockedTargetName}` : WEAPONS[controlled.gear].name}</small>
+              </div>
+            </div>
+            <div className="control-meters">
+              <Meter value={controlled.hp} max={controlled.maxHp} label={controlled.hasRiderMount ? 'Rider' : undefined} />
+              {controlled.hasRiderMount && !controlled.mountDead && controlled.mountMaxHp > 0 && (
+                <Meter value={controlled.mountHp} max={controlled.mountMaxHp} kind="mount" label={controlled.mountLabel} />
+              )}
+              <Meter value={controlled.dead ? 0 : controlled.stamina} max={100} kind="energy" />
+            </div>
+            <div className="wasd-pad" aria-label="Movement keys">
+              <button type="button" className={`wasd-key up ${controlled.moveKeys.w ? 'gold' : ''}`} {...bindMoveKey('w')} title="Move Forward (W / Up)">W</button>
+              <button type="button" className={`wasd-key left ${controlled.moveKeys.a ? 'gold' : ''}`} {...bindMoveKey('a')} title="Move Left (A / Left)">A</button>
+              <button type="button" className={`wasd-key down ${controlled.moveKeys.s ? 'gold' : ''}`} {...bindMoveKey('s')} title="Move Back (S / Down)">S</button>
+              <button type="button" className={`wasd-key right ${controlled.moveKeys.d ? 'gold' : ''}`} {...bindMoveKey('d')} title="Move Right (D / Right)">D</button>
+            </div>
+            <div className="wuwa-skills">
+              <button
+                type="button"
+                className="raised wuwa-btn gold"
+                onClick={() => run(g => g.triggerControlAction('attack', true))}
+                title="3-Hit Combo Attack / Auto-Fire (Left-Click or Hold)"
+              >
+                <kbd>LMB</kbd>
+                <Swords size={17} />
+                <span className="combo-pips">
+                  {[0, 1, 2].map(i => <i key={i} className={controlled.comboStep > i ? 'lit' : ''} />)}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`raised wuwa-btn ${controlled.perfectCounter ? 'gold' : ''}`}
+                disabled={controlled.dodgeCooldown > .05}
+                onClick={() => run(g => g.triggerControlAction('dodge', true))}
+                title="Dodge Dash + i-Frames / Hold to Sprint (Right-Click or Shift)"
+              >
+                <kbd>RMB</kbd>
+                <Wind size={17} />
+                <span>{controlled.perfectCounter ? 'Counter' : 'Dodge'}</span>
+              </button>
+              <button
+                type="button"
+                className={`raised wuwa-btn skill-btn ${controlled.skillCooldown <= 0 ? 'ready' : ''}`}
+                disabled={controlled.skillCooldown > 0}
+                onClick={() => run(g => g.triggerControlAction('skill', true))}
+                title="Resonance Skill: Power Cleave / Triple Barrage (E)"
+              >
+                <kbd>E</kbd>
+                <Zap size={17} />
+                <span>{controlled.skillCooldown > 0 ? `${controlled.skillCooldown.toFixed(1)}s` : 'Skill'}</span>
+              </button>
+              <button
+                type="button"
+                className={`raised wuwa-btn ult-btn ${controlled.ultCharge >= 100 ? 'gold ready' : ''}`}
+                disabled={controlled.ultCharge < 100}
+                onClick={() => run(g => g.triggerControlAction('ult', true))}
+                title="Resonance Burst: 360° Shockwave Nova + Heal (R)"
+              >
+                <kbd>R</kbd>
+                {controlled.ultCharge >= 100 ? <Sparkles size={17} /> : <Flame size={17} />}
+                <span>{controlled.ultCharge >= 100 ? 'BURST' : `${Math.floor(controlled.ultCharge)}%`}</span>
+              </button>
+              <button
+                type="button"
+                className={`raised wuwa-btn ${controlled.lockedTargetName ? 'gold' : ''}`}
+                onClick={() => run(g => g.triggerControlAction('lock', true))}
+                title="Toggle Target Lock-On (Middle-Click or Q)"
+              >
+                <kbd>Q</kbd>
+                <Focus size={17} />
+                <span>Lock</span>
+              </button>
+              <button
+                type="button"
+                className="raised exit-control"
+                onClick={toggleControl}
+                title="Exit Play Mode (Esc)"
+              >
+                <X size={16} /><span>Exit</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </>}
+
+      {!setup && !controlled && <div className="bottom-area">
         {mode === 'showcase' && <div className="stage-hint hints">
-          {stats?.hero?.lastHit && !stats.hero.dead && <span className="hit-phone">{stats.hero.lastHit.zone === 'shield' ? 'Shield' : ZONE_NAMES[stats.hero.lastHit.zone]}: -{Math.ceil(stats.hero.lastHit.lost)} {stats.hero.lastHit.zone === 'shield' ? 'durability' : 'HP'}</span>}
+          {stats?.hero?.lastHit && !stats.hero.dead && <span className="hit-phone">{stats.hero.lastHit.zone === 'shield' ? 'Shield' : isMountZone(stats.hero.lastHit.zone) ? MOUNT_ZONE_NAMES[stats.hero.lastHit.zone] : ZONE_NAMES[stats.hero.lastHit.zone]}: -{Math.ceil(stats.hero.lastHit.lost)} {stats.hero.lastHit.zone === 'shield' ? 'durability' : 'HP'}</span>}
           {notice ? <span key={notice} className="feedback">{notice}</span> : <>
             <span><Mouse />Drag to rotate</span><b /><span><MoveVertical />Scroll to zoom</span><b /><span><MousePointer2 />Click to {tool === 'arrow' ? 'shoot' : tool}</span>
           </>}
@@ -353,6 +596,10 @@ export default function App() {
           </button>
           {speedControls}
           <i className="divider" />
+          <button className="control-btn gold" title="Control a soldier directly (P)" aria-label="Control soldier" onClick={toggleControl} disabled={!!winner}>
+            <Gamepad2 /><span>Play</span>
+          </button>
+          <i className="divider" />
           {running && <>
             <button className="reset-fight" title="Back to setup" aria-label="Back to setup" onClick={() => reset()}><RotateCcw /></button>
             <div className="popover-anchor">
@@ -361,6 +608,12 @@ export default function App() {
             </div>
             <i className="divider" />
           </>}
+          <div className="popover-anchor">
+            {pop === 'arena' && arenaPopover}
+            <button className="camera-button" onClick={() => setPop(pop === 'arena' ? null : 'arena')} aria-expanded={pop === 'arena'} aria-label="Battleground" title="Switch battleground or fort">
+              <Landmark /><span>{currentArena.name}</span><ChevronDown size={15} />
+            </button>
+          </div>
           <div className="popover-anchor camera-wrap">
             {pop === 'camera' && <div className="panel popover camera-menu">{cameraButtons}</div>}
             <button className="camera-button" onClick={() => setPop(pop === 'camera' ? null : 'camera')} aria-expanded={pop === 'camera'} aria-label="Camera" title="Camera angles">
@@ -386,6 +639,11 @@ export default function App() {
         <div className="win-actions">
           <button className="shell" onClick={() => reset()}><SlidersHorizontal />Edit {mode === 'duel' ? 'duel' : 'armies'}</button>
           <button className="launch gold" onClick={() => reset(true)}><RotateCcw />Rematch</button>
+          {mode !== 'showcase' && (
+            <button className="shell play-again-btn" onClick={() => run(g => { g.reset(true); g.controlUnit(); })}>
+              <Gamepad2 />Play again
+            </button>
+          )}
         </div>
       </div>}
     </div>}
@@ -396,8 +654,8 @@ export default function App() {
         <h2>Settings</h2>
         <Switch label="Sound effects" checked={sound} toggle={mute} />
         <Switch label="Impact shake" checked={shake} toggle={() => { run(g => { g.screenShake = !shake; }); setShake(!shake); }} />
-        <h3 className="panel-heading">Blood effects</h3>
-        <div className="settings-row inset">
+        <h3 className="panel-heading">Blood realism</h3>
+        <div className="settings-row settings-five inset">
           {bloodLevels.map(({ label, value }) => <button key={label} aria-pressed={blood === value} className={blood === value ? 'gold' : ''}
             onClick={() => { run(g => { g.goreMul = value; }); setBlood(value); }}>{label}</button>)}
         </div>
@@ -407,12 +665,12 @@ export default function App() {
       </> : <>
         <h2>How to play</h2>
         <div className="help-copy">
-          <p><b>Showcase</b> Pick a warrior and try an animation. Choose an impact tool and tap the warrior. Body map lets you change the incoming weapon, target a limb or fire a volley.</p>
-          <p><b>Duel</b> Pick one fighter per team, then start the duel. Fighters attack and defend on their own.</p>
-          <p><b>Battle</b> Tap portraits to add warriors. Use minus to remove them. Choose a preset to try a ready-made match.</p>
-          <p><b>Camera</b> Drag to orbit. Scroll or pinch to zoom. Follow action tracks moving fighters.</p>
+          <p><b>100% Manual Aim &amp; Action Controls</b> Click Play (or press P) in any mode! Move your mouse freely over the shoulder to aim straight at enemy heads, torsos, or legs (click the battlefield for 360° look, hold F for precision zoom ADS). Left-Click shoots or chains 3-hit combos with head-cleaving high strikes, Right-Click or Shift Dodge Dashes with Perfect Dodge slow-mo, Space jumps, E fires your Skill, R unleashes Resonance Burst, Q toggles optional Lock-On, 1/2/3 swaps squadmates, and Alt frees the cursor.</p>
+          <p><b>Paint Armies on the Battlefield</b> In Battle mode, pick any warrior from Blue or Red, then click or hold-and-drag across the ground to arrange troops in custom formations. Right-click to erase, right-drag to rotate the camera, or toggle Rotate.</p>
+          <p><b>50 Warriors, Dragons &amp; Siege</b> Command Dragons, Demons, Zombies, Valkyries, Kings, Generals, Farmers, Mongol Khans, Pirates, Pharaohs, Paladins, Grim Reapers, Giants, Cyborgs, Wizards, Elephants, and Siege Engines.</p>
+          <p><b>Battlegrounds &amp; Forts</b> Switch between 6 arenas including Stone Fortress, Desert Citadel, Frozen Keep, Obsidian Fort, and Warfront Bunker anytime.</p>
         </div>
-        <dl className="shortcuts">{[['Space', 'Play / pause'], ['H', 'Hide UI'], ['C', 'Reset camera'], ['R', 'Reset'], ['M', 'Mute']].map(([key, label]) => <div key={key}><dt>{key}</dt><dd>{label}</dd></div>)}</dl>
+        <dl className="shortcuts">{[['P', 'Play warrior'], ['Mouse', 'Manual aim'], ['F', 'Zoom ADS'], ['LMB', 'Attack / Shoot'], ['RMB / Shift', 'Dodge & sprint'], ['Space', 'Jump'], ['E', 'Skill'], ['R', 'Burst'], ['Q', 'Lock-On'], ['Esc', 'Exit']].map(([key, label]) => <div key={key}><dt>{key}</dt><dd>{label}</dd></div>)}</dl>
         <button className="raised wide-action" onClick={() => openDialog('settings')}><Settings />Settings</button>
       </>}
     </Overlay>}

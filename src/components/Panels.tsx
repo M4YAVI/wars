@@ -1,7 +1,11 @@
-import { ArrowLeft, ChevronDown, ChevronRight, Crosshair, Info, Minus, MoveRight, RotateCcw, Shield, Shuffle, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, ChevronDown, ChevronRight, Crosshair, Gamepad2, Info, Minus, MoveRight, Paintbrush, Plus, RotateCcw, Shield, Shuffle, Trash2 } from 'lucide-react';
 import type { Mode, Stats, Tool } from '../game/Game';
 import type { Clip } from '../game/motion';
-import { compTotal, MAX_ARMY, SHOTS, UNIT_SPECS, UNIT_TYPES, WEAPONS, ZONE_NAMES, type Composition, type Gear, type Projectile, type Team, type UnitType, type Zone } from '../game/units';
+import {
+  compTotal, isMountZone, MAX_ARMY, MOUNT_ZONE_NAMES, SHOTS, UNIT_CATEGORIES, UNIT_SPECS, UNIT_TYPES, WEAPONS, ZONE_NAMES,
+  type Composition, type Gear, type MountZone, type Projectile, type Team, type UnitCategory, type UnitType, type Zone,
+} from '../game/units';
 import { Flag, PoseArt, Portrait, ToolArt, VitalIcon } from './Artwork';
 
 const clips: [Clip, string][] = [
@@ -10,6 +14,12 @@ const clips: [Clip, string][] = [
 ];
 export const tools: [Tool, string][] = [['wound', 'Wound'], ['sever', 'Sever'], ['kick', 'Kick'], ['arrow', 'Arrow']];
 const bodyOrder: Zone[] = ['head', 'torso', 'armR', 'armL', 'foreR', 'foreL', 'legR', 'legL', 'shinR', 'shinL', 'waist'];
+const mountOrderFor = (mount?: 'horse' | 'elephant' | 'dragon'): MountZone[] => {
+  if (mount === 'dragon') return ['mountHead', 'mountBody', 'mountWingL', 'mountWingR', 'mountTail', 'mountLegFL', 'mountLegFR', 'mountLegBL', 'mountLegBR'];
+  if (mount === 'elephant') return ['mountHead', 'mountTrunk', 'mountBody', 'mountLegFL', 'mountLegFR', 'mountLegBL', 'mountLegBR'];
+  if (mount === 'horse') return ['mountHead', 'mountBody', 'mountLegFL', 'mountLegFR', 'mountLegBL', 'mountLegBR'];
+  return [];
+};
 
 export function TeamSwitch({ team, select }: { team: Team; select: (t: Team) => void }) {
   return <div className="team-switch inset" role="group" aria-label="Warrior team">
@@ -27,14 +37,18 @@ interface RosterProps {
   onTeam?: (team: Team) => void;
   shuffle?: () => void;
   army?: Composition;
+  brush?: { team: Team; type: UnitType };
+  onAdd?: (type: UnitType) => void;
   onRemove?: (type: UnitType) => void;
   onClear?: () => void;
 }
 
-export function Roster({ mode, team, onSelect, onTeam, shuffle, selected, army, onRemove, onClear }: RosterProps) {
+export function Roster({ mode, team, onSelect, onTeam, shuffle, selected, army, brush, onAdd, onRemove, onClear }: RosterProps) {
+  const [category, setCategory] = useState<UnitCategory>('all');
   const total = army ? compTotal(army) : 0;
   const label = team === 'blue' ? 'Blue' : 'Red';
   const full = total >= MAX_ARMY;
+  const visible = category === 'all' ? UNIT_TYPES : UNIT_TYPES.filter(t => UNIT_SPECS[t].category === category);
   return <section aria-label={mode === 'showcase' ? 'Warriors' : `${label} roster`} className={`panel roster ${team}-roster ${mode}-roster`}>
     <div className="panel-title">
       <h2>{mode === 'showcase' ? 'Warriors' : <><Flag team={team} /> {army ? `${label} army` : label}</>}</h2>
@@ -45,34 +59,56 @@ export function Roster({ mode, team, onSelect, onTeam, shuffle, selected, army, 
         <button type="button" disabled={!total} className="bare" onClick={onClear} title={`Clear ${team} army`} aria-label={`Clear ${team} army`}><Trash2 size={18} /></button>
       </div>}
     </div>
-    <div className="portrait-grid" key={team}>
-      {UNIT_TYPES.map(t => {
+    <div className="cat-tabs inset" role="tablist" aria-label="Unit categories">
+      {UNIT_CATEGORIES.map(c => (
+        <button
+          key={c.id}
+          type="button"
+          role="tab"
+          aria-selected={category === c.id}
+          className={category === c.id ? 'gold' : ''}
+          onClick={() => setCategory(c.id)}
+        >
+          {c.label}
+        </button>
+      ))}
+    </div>
+    <div className="portrait-grid" key={`${team}:${category}`}>
+      {visible.map(t => {
         const pick = UNIT_SPECS[t];
         const count = army?.[t] ?? 0;
+        const isBrush = !!army && brush?.team === team && brush?.type === t;
         const active = army ? count > 0 : selected === t;
-        const name = army ? `Add ${team} ${pick.name}` : mode === 'duel' ? `${label} ${pick.name}` : pick.name;
-        return <div className={`option-wrap ${active ? 'selected' : ''}`} key={t}>
-          <button className="unit-option" aria-pressed={army ? undefined : active} title={full ? 'Army full' : `${name} | ${WEAPONS[pick.gear].name}`} aria-label={name} disabled={full}
+        const name = army ? `Paint ${team} ${pick.name}` : mode === 'duel' ? `${label} ${pick.name}` : pick.name;
+        return <div className={`option-wrap ${active ? 'selected' : ''} ${isBrush ? 'brushing' : ''}`} key={t}>
+          <button
+            className="unit-option"
+            aria-pressed={army ? isBrush : active}
+            title={army ? `Select ${label} ${pick.name} brush — click & drag on battlefield to place | ${WEAPONS[pick.gear].name}` : `${name} | ${WEAPONS[pick.gear].name}`}
+            aria-label={name}
             onClick={e => e.shiftKey && onRemove ? onRemove(t) : onSelect(t)}
-            onContextMenu={e => { if (onRemove) { e.preventDefault(); onRemove(t); } }}>
+            onContextMenu={e => { if (onRemove) { e.preventDefault(); onRemove(t); } }}
+          >
             <Portrait type={t} team={team} />
             <span className="unit-caption">{pick.name}</span>
             {!!count && <span className="army-qty">{count}</span>}
+            {isBrush && <span className="brush-dot" aria-hidden="true"><Paintbrush size={11} strokeWidth={2.8} /></span>}
           </button>
           {!!count && onRemove && <button type="button" className="subtract" title="Remove one" aria-label={`Remove ${team} ${pick.name}`} onClick={() => onRemove(t)}><Minus size={16} strokeWidth={4} /></button>}
+          {army && onAdd && !full && <button type="button" className="quick-add" title="Drop 1 onto battlefield" aria-label={`Quick add ${team} ${pick.name}`} onClick={() => onAdd(t)}><Plus size={14} strokeWidth={3.8} /></button>}
         </div>;
       })}
     </div>
   </section>;
 }
 
-export function Meter({ value, max, kind = 'hp' }: { value: number; max: number; kind?: 'hp' | 'energy' | Team }) {
-  const vital = kind === 'hp' || kind === 'energy';
+export function Meter({ value, max, kind = 'hp', label }: { value: number; max: number; kind?: 'hp' | 'mount' | 'energy' | Team; label?: string }) {
+  const vital = kind === 'hp' || kind === 'energy' || kind === 'mount';
   return <div className={`meter ${kind}`}>
-    {vital && <VitalIcon kind={kind} />}
-    <div className="track" role="meter" aria-label={kind === 'hp' ? 'Health' : kind === 'energy' ? 'Stamina' : `${kind} health`} aria-valuenow={Math.ceil(value)} aria-valuemin={0} aria-valuemax={max}>
-        <div className={value < .65 * max ? 'fill low' : 'fill'} style={{ width: `${max ? 100 * value / max : 0}%` }} />
-      {vital && <span className="readout">{Math.ceil(value)} / {max}</span>}
+    {kind === 'mount' ? <Shield size={20} fill="#24c475" color="#0d1f36" strokeWidth={2.4} /> : vital ? <VitalIcon kind={kind} /> : null}
+    <div className="track" role="meter" aria-label={label ?? (kind === 'hp' ? 'Health' : kind === 'mount' ? 'Mount health' : kind === 'energy' ? 'Stamina' : `${kind} health`)} aria-valuenow={Math.ceil(value)} aria-valuemin={0} aria-valuemax={max}>
+      <div className={value < .65 * max ? 'fill low' : 'fill'} style={{ width: `${max ? 100 * value / max : 0}%` }} />
+      {vital && <span className="readout">{label ? `${label} ` : ''}{Math.ceil(value)} / {max}</span>}
     </div>
   </div>;
 }
@@ -85,7 +121,7 @@ interface ActionProps {
   mapping: boolean;
   setMap: (mapping: boolean) => void;
   play: (a: Clip) => void;
-  hit: (zone: Zone) => void;
+  hit: (zone: Zone | MountZone) => void;
   selectTool: (t: Tool) => void;
   melee: Gear;
   shot: Projectile;
@@ -93,9 +129,14 @@ interface ActionProps {
   volley: () => void;
   inspect: () => void;
   reset: () => void;
+  control: () => void;
 }
 
-const projectiles: Record<Projectile, string> = { arrow: 'Arrow', bolt: 'Bolt', pilum: 'Pilum', ball: 'Ball' };
+const projectiles: Record<Projectile, string> = {
+  arrow: 'Arrow', bolt: 'Bolt', pilum: 'Pilum', ball: 'Ball',
+  fireball: 'Fire', dragonFlame: 'Flame', hex: 'Hex', bullet: 'Bullet', plasma: 'Plasma',
+  shuriken: 'Star', boulder: 'Rock', harpoon: 'Spear', cannonball: 'Shell',
+};
 const meleeChoices = (Object.keys(WEAPONS) as Gear[]).filter(g => !('projectile' in WEAPONS[g]));
 
 export function ImpactTools({ tool, onTool, shot = 'arrow' }: { tool: Tool; onTool: (tool: Tool) => void; shot?: Projectile }) {
@@ -107,25 +148,35 @@ export function ImpactTools({ tool, onTool, shot = 'arrow' }: { tool: Tool; onTo
   </div>;
 }
 
-export function UnitPanel({ stats, unit, clip, tool, mapping, setMap, play, hit, selectTool, melee, shot, changeWeapon, volley, inspect, reset }: ActionProps) {
+export function UnitPanel({ stats, unit, clip, tool, mapping, setMap, play, hit, selectTool, melee, shot, changeWeapon, volley, inspect, reset, control }: ActionProps) {
   const spec = UNIT_SPECS[unit];
   const weapon = WEAPONS[stats?.gear ?? spec.gear];
   const fallen = stats?.dead;
   const impact = stats?.lastHit;
   const loadout = tool === 'arrow' || tool === 'wound';
-  const report = impact && !fallen ? `${impact.zone === 'shield' ? 'Shield' : ZONE_NAMES[impact.zone]}: -${Math.ceil(impact.lost)}${impact.zone === 'shield' ? ' durability' : ' HP'}` : '';
+  const hitLabel = impact
+    ? (impact.zone === 'shield' ? 'Shield' : isMountZone(impact.zone) ? MOUNT_ZONE_NAMES[impact.zone] : ZONE_NAMES[impact.zone])
+    : '';
+  const report = impact && !fallen ? `${hitLabel}: -${Math.ceil(impact.lost)}${impact.zone === 'shield' ? ' durability' : ' HP'}` : '';
+  const hasMount = !!(stats?.hasRiderMount ?? (spec.mount && spec.mount !== 'dragon'));
+  const mountMax = stats?.mountMaxHp ?? spec.mountHp ?? 0;
+  const mountZones = mountOrderFor(spec.mount);
   return <section className={`panel unit-panel ${mapping ? 'mapping' : ''}`} aria-label="Warrior controls">
     <div className="unit-status">
       <div className="unit-title">
         <div>
           <h1>{spec.name}</h1>
-          {impact && !fallen ? <div className="title-meta hit-report" aria-live="polite">{report}<i />{Math.round(impact.absorbed)} blocked</div> :
+          {stats?.rampaging ? <div className="title-meta"><span className="rampage-badge">RAMPAGING!</span><i />Rider killed</div> :
+            impact && !fallen ? <div className="title-meta hit-report" aria-live="polite">{report}<i />{Math.round(impact.absorbed)} blocked</div> :
             <div className="title-meta">{fallen ? 'Fallen' : stats?.status && !['Healthy', 'Wounded'].includes(stats.status) ? stats.status : spec.role}<i />{weapon.name}</div>}
         </div>
         <button className="bare" aria-label="Warrior details" onClick={inspect} title="Equipment and history"><Info size={21} strokeWidth={2.5} /></button>
       </div>
       <div className="vital-bars">
-        <Meter max={spec.hp} value={stats?.hp ?? spec.hp} />
+        <Meter max={spec.hp} value={stats?.hp ?? spec.hp} label={hasMount ? 'Rider' : undefined} />
+        {hasMount && mountMax > 0 && (
+          <Meter max={mountMax} value={stats?.mountHp ?? mountMax} kind="mount" label={stats?.mountLabel ?? (spec.mount === 'elephant' ? 'Elephant' : 'Horse')} />
+        )}
         <Meter max={100} value={fallen ? 0 : stats?.stamina ?? 100} kind="energy" />
       </div>
     </div>
@@ -158,22 +209,34 @@ export function UnitPanel({ stats, unit, clip, tool, mapping, setMap, play, hit,
       <ImpactTools tool={tool} onTool={selectTool} shot={shot} />
     </div>
     {mapping && <div className="anatomy">
-      <p>Choose where the impact lands.</p>
+      <p>{spec.mount ? 'Target the rider or the beast separately.' : 'Choose where the impact lands.'}</p>
       <div className={`body-grid ${tool === 'sever' ? 'cut-grid' : ''}`}>
-        {bodyOrder.map(z => {
+        {spec.mount !== 'dragon' && bodyOrder.map(z => {
           const part = stats?.health[z];
           const pct = part ? 100 * part.hp / part.max : 100;
           if (z === 'torso' && tool === 'sever') return null;
           const label = z === 'waist' && tool === 'sever' ? 'Cut in half' : ZONE_NAMES[z];
-          return <button disabled={part?.severed} key={z} onClick={() => hit(z)} className={`raised limb ${impact?.zone === z ? 'struck' : ''}`} aria-label={`${tool} ${ZONE_NAMES[z]}`}>
+          return <button disabled={part?.severed || stats?.riderDead} key={z} onClick={() => hit(z)} className={`raised limb ${impact?.zone === z ? 'struck' : ''}`} aria-label={`${tool} ${ZONE_NAMES[z]}`}>
             <span>{label}</span>
-            {part?.severed ? <b>Lost</b> : <i><i style={{ width: `${pct}%`, background: pct < 30 ? '#ff6463' : pct < 60 ? '#ffd256' : '#5cdda5' }} /></i>}
+            {part?.severed || stats?.riderDead ? <b>Lost</b> : <i><i style={{ width: `${pct}%`, background: pct < 30 ? '#ff6463' : pct < 60 ? '#ffd256' : '#5cdda5' }} /></i>}
+          </button>;
+        })}
+        {mountZones.map(z => {
+          if (z === 'mountBody' && tool === 'sever') return null;
+          const part = stats?.mountHealth?.[z];
+          const pct = part ? 100 * part.hp / part.max : 100;
+          return <button disabled={part?.severed || stats?.mountDead} key={z} onClick={() => hit(z)} className={`raised limb ${impact?.zone === z ? 'struck' : ''}`} aria-label={`${tool} ${MOUNT_ZONE_NAMES[z]}`}>
+            <span>{MOUNT_ZONE_NAMES[z]}</span>
+            {part?.severed || stats?.mountDead ? <b>Lost</b> : <i><i style={{ width: `${pct}%`, background: pct < 30 ? '#ff6463' : pct < 60 ? '#ffd256' : '#56e69f' }} /></i>}
           </button>;
         })}
         <button className="raised limb volley" onClick={volley}>Arrow volley</button>
       </div>
     </div>}
-    <button className="raised reset-button" onClick={reset}><RotateCcw size={17} strokeWidth={3} /> Reset unit</button>
+    <div className="unit-footer">
+      <button className="raised gold control-cta" onClick={control} title="Walk, aim, and fight directly (P)"><Gamepad2 size={18} strokeWidth={2.6} /> Control</button>
+      <button className="raised reset-button" onClick={reset} title="Reset unit"><RotateCcw size={17} strokeWidth={3} /> Reset</button>
+    </div>
   </section>;
 }
 
@@ -192,6 +255,9 @@ export function WarriorDetails({ type, team, stats, duel }: { type: UnitType; te
       {spec.shield && <><dt>{spec.shield}</dt><dd>{Math.ceil(stats?.shield ?? spec.strength!)} / {spec.strength}</dd></>}
       {spec.sidearm && <><dt>Sidearm</dt><dd>{WEAPONS[spec.sidearm].name}</dd></>}
       {type === 'legionary' && <><dt>Opener</dt><dd>Pilum throw</dd></>}
+      {type === 'ninja' && <><dt>Opener</dt><dd>Shuriken throw</dd></>}
+      {spec.mount && <><dt>Mount</dt><dd>{spec.mount === 'dragon' ? 'Fire-Breathing Dragon' : spec.mount === 'elephant' ? `Armored War Elephant (${spec.mountHp} HP)` : `Warhorse (${spec.mountHp} HP)`}</dd></>}
+      {spec.siege && <><dt>Siege engine</dt><dd>{spec.siege[0].toUpperCase() + spec.siege.slice(1)}</dd></>}
       <dt>Base damage</dt><dd>{w.damage} &middot; {w.kind === 'edge' ? 'Slashing' : w.kind === 'blunt' ? 'Blunt' : 'Piercing'}</dd>
       <dt>Attack time</dt><dd>{w.duration} s</dd>
     </dl>

@@ -190,6 +190,7 @@ export class Debris {
   private velocity = vec();
   private contactTime = 0;
   private scale: Vector3;
+  private heavy = false;
   constructor(readonly object: Object3D, dir: Vector3, readonly flesh: boolean, power: number) {
     const p = object.position.clone();
     const o = object.quaternion.clone();
@@ -203,6 +204,7 @@ export class Debris {
     object.scale.copy(this.scale);
     this.localCenter = box.getCenter(vec()).multiply(this.scale);
     const size = box.getSize(vec()).multiply(this.scale);
+    this.heavy = size.length() > 1.85;
     this.inertia = 12 / Math.max(.105, size.lengthSq());
     for (let k = 0; k < 8; k++) this.corners.push(vec(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).multiply(this.scale).sub(this.localCenter));
     object.traverse(node => { node.userData.piece = this; });
@@ -213,11 +215,13 @@ export class Debris {
     this.sleep = false;
     this.contactTime = 0;
     this.age = 0;
-    this.velocity.copy(dir).multiplyScalar(power);
-    this.velocity.y = random(.54, 1.16) * Math.max(1, power);
-    this.velocity.x += random(-.76, .76);
-    this.velocity.z += random(-.76, .76);
-    this.spin.set(random(-7, 7), random(-6, 6), random(-6, 6));
+    const pwr = this.heavy ? Math.min(power, 3.2) : power;
+    this.velocity.copy(dir).multiplyScalar(pwr);
+    this.velocity.y = this.heavy ? random(.2, .65) : random(.54, 1.16) * Math.max(1, pwr);
+    this.velocity.x += random(-.76, .76) * (this.heavy ? .35 : 1);
+    this.velocity.z += random(-.76, .76) * (this.heavy ? .35 : 1);
+    const spinMul = this.heavy ? .26 : 1;
+    this.spin.set(random(-7, 7) * spinMul, random(-6, 6) * spinMul, random(-6, 6) * spinMul);
   }
 
   update(t: number) {

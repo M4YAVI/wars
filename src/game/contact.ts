@@ -1,6 +1,6 @@
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { Matrix4, type Object3D, Quaternion, Vector3, type Group } from 'three';
 import { shieldDims } from './armory';
-import type { UnitType, Zone } from './units';
+import type { MountZone, UnitType, Zone } from './units';
 import { type Model, SIDES } from './model';
 
 export const clamp = (n: number, min = 0, max = 1) => Math.max(min, Math.min(max, n));
@@ -14,34 +14,78 @@ export const smooth = (start: number, end: number, x: number) => {
 };
 
 export interface Capsule {
-  zone: Zone;
+  zone: Zone | MountZone;
+  part: 'rider' | 'mount';
   a: Vector3;
   b: Vector3;
   r: number;
   active: boolean;
 }
 
+const LEG_ZONES: MountZone[] = ['mountLegFR', 'mountLegFL', 'mountLegBR', 'mountLegBL'];
+
 export function hitBoxes(m: Model) {
   const entries: Capsule[] = [];
   const links: (() => void)[] = [];
-  const add = (zone: Zone, parent: THREE.Object3D, from: number, to: number, radius: number) => {
+  const scale = m.root.scale.x;
+
+  const addSeg = (
+    zone: Zone | MountZone,
+    part: 'rider' | 'mount',
+    parent: Object3D,
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    radius: number,
+  ) => {
     const a = vec(), b = vec();
-    entries.push({ zone, a, b, r: radius * m.root.scale.x, active: true });
+    entries.push({ zone, part, a, b, r: radius * scale, active: true });
     links.push(() => {
-      a.set(0, from, 0).applyMatrix4(parent.matrixWorld);
-      b.set(0, to, 0).applyMatrix4(parent.matrixWorld);
+      a.set(ax, ay, az).applyMatrix4(parent.matrixWorld);
+      b.set(bx, by, bz).applyMatrix4(parent.matrixWorld);
     });
   };
-  add('head', m.head, .096, .206, .171);
-  add('torso', m.spine, .224, .383, .218);
-  add('waist', m.hips, -.035, .145, .175);
-  for (const side of SIDES) {
-    const b = m[side];
-    add(`arm${side}`, b.shoulder, .006, -.279, .106);
-    add(`fore${side}`, b.elbow, -.016, -.341, .09);
-    add(`leg${side}`, b.hip, -.055, -.381, .107);
-    add(`shin${side}`, b.knee, -.006, -.43, .101);
+  const add = (zone: Zone, parent: Object3D, from: number, to: number, radius: number) => {
+    addSeg(zone, 'rider', parent, 0, from, 0, 0, to, 0, radius);
+  };
+
+  // Humanoid rider / warrior hitboxes (dragons are pure beasts with no rider)
+  if (m.mount?.kind !== 'dragon') {
+    add('head', m.head, .096, .206, .171);
+    add('torso', m.spine, .224, .383, .218);
+    add('waist', m.hips, -.035, .145, .175);
+    for (const side of SIDES) {
+      const b = m[side];
+      add(`arm${side}`, b.shoulder, .006, -.279, .106);
+      add(`fore${side}`, b.elbow, -.016, -.341, .09);
+      add(`leg${side}`, b.hip, -.055, -.381, .107);
+      add(`shin${side}`, b.knee, -.006, -.43, .101);
+    }
   }
+
+  // Separate anatomical Mount / Animal hitboxes (Horse, War Elephant, Dragon)
+  if (m.mount) {
+    const mnt = m.mount;
+    if (mnt.kind === 'horse') {
+      addSeg('mountBody', 'mount', mnt.group, 0, 1.08, -.68, 0, 1.12, .62, .38);
+      addSeg('mountHead', 'mount', mnt.head, 0, 0, -.02, 0, .42, .56, .2);
+      mnt.legs.forEach((leg, i) => addSeg(LEG_ZONES[i], 'mount', leg, 0, -.04, 0, 0, -.92, 0, .11));
+    } else if (mnt.kind === 'elephant') {
+      addSeg('mountBody', 'mount', mnt.group, 0, 1.75, -1.12, 0, 1.82, .85, .84);
+      addSeg('mountHead', 'mount', mnt.head, 0, .02, -.12, 0, .1, .52, .56);
+      if (mnt.trunk) addSeg('mountTrunk', 'mount', mnt.trunk, 0, -.05, 0, 0, -1.08, .22, .18);
+      mnt.legs.forEach((leg, i) => addSeg(LEG_ZONES[i], 'mount', leg, 0, -.05, 0, 0, -1.24, 0, .25));
+    } else if (mnt.kind === 'dragon') {
+      addSeg('mountBody', 'mount', mnt.group, 0, 1.55, -.95, 0, 1.62, .82, .64);
+      addSeg('mountHead', 'mount', mnt.head, 0, .05, .05, 0, .68, 1.14, .38);
+      if (mnt.tail) addSeg('mountTail', 'mount', mnt.tail, 0, 0, 0, 0, -.06, -2.02, .22);
+      if (mnt.wings) {
+        addSeg('mountWingR', 'mount', mnt.wings[0], 0, 0, 0, -2.05, .62, -.35, .34);
+        addSeg('mountWingL', 'mount', mnt.wings[1], 0, 0, 0, 2.05, .62, -.35, .34);
+      }
+      mnt.legs.forEach((leg, i) => addSeg(LEG_ZONES[i], 'mount', leg, 0, -.04, 0, 0, -1.12, 0, .19));
+    }
+  }
+
   return {
     entries,
     refresh() {
@@ -51,7 +95,13 @@ export function hitBoxes(m: Model) {
   };
 }
 
-export interface Intersection { t: number; zone: Zone | 'shield'; point: Vector3; normal: Vector3 }
+export interface Intersection {
+  t: number;
+  zone: Zone | MountZone | 'shield';
+  part?: 'rider' | 'mount';
+  point: Vector3;
+  normal: Vector3;
+}
 const u = vec(), v = vec(), w = vec(), axis = vec(), normal = vec(), hit = vec();
 const inverse = q();
 const rotation = new Matrix4();
@@ -79,7 +129,7 @@ function castCapsule(from: Vector3, to: Vector3, width: number, body: Capsule) {
   return s;
 }
 
-function castShield(from: Vector3, to: Vector3, width: number, shield: THREE.Group, type: UnitType) {
+function castShield(from: Vector3, to: Vector3, width: number, shield: Group, type: UnitType) {
   inverse.setFromRotationMatrix(rotation.extractRotation(shield.matrixWorld));
   normal.copy(Z).applyQuaternion(inverse);
   inverse.invert();
@@ -99,16 +149,18 @@ function castShield(from: Vector3, to: Vector3, width: number, shield: THREE.Gro
   return t;
 }
 
-export function cast(from: Vector3, to: Vector3, width: number, boxes: Capsule[], shield: THREE.Group | null, type: UnitType) {
+export function cast(from: Vector3, to: Vector3, width: number, boxes: Capsule[], shield: Group | null, type: UnitType) {
   let closest: Intersection | null = null;
   if (shield) {
     const t = castShield(from, to, width, shield, type);
-    if (t < Infinity) closest = { t, zone: 'shield', point: hit.clone(), normal: normal.clone() };
+    if (t < Infinity) closest = { t, zone: 'shield', part: 'rider', point: hit.clone(), normal: normal.clone() };
   }
   for (const box of boxes) {
     if (!box.active) continue;
     const t = castCapsule(from, to, width, box);
-    if (t < (closest ? closest.t : Infinity)) closest = { t, zone: box.zone, point: hit.clone(), normal: normal.clone() };
+    if (t < (closest ? closest.t : Infinity)) {
+      closest = { t, zone: box.zone, part: box.part, point: hit.clone(), normal: normal.clone() };
+    }
   }
   return closest;
 }
